@@ -1,0 +1,500 @@
+openapi: 3.0.3
+info:
+  title: Todo App API
+  version: 1.0.0
+  description: |
+    Task management API.
+
+    **Authentication:** every operation requires a JWT bearer token, except login and health.
+
+    **Access rules**
+    - An EMPLOYEE can act only on tasks assigned to them.
+    - A MANAGER can act on all tasks and is the only role that can reassign or reopen one.
+    - A completed task is read-only until a manager reopens it.
+    - `isOverdue` is computed by the server: true when `dueDate` is before today and the
+      task is not COMPLETED.
+
+servers:
+  - url: /
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+  - name: tasks
+  - name: reports
+  - name: health
+
+paths:
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Log in and obtain a JWT
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Credentials accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/health:
+    get:
+      tags: [health]
+      summary: Check that the service is up
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+
+  /api/tasks:
+    get:
+      tags: [tasks]
+      summary: List tasks
+      description: Employees receive only their own tasks; managers receive all tasks.
+      operationId: listTasks
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TaskStatus'
+        - name: priority
+          in: query
+          schema:
+            $ref: '#/components/schemas/TaskPriority'
+        - name: assigneeId
+          in: query
+          description: Employees may pass only their own id.
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: isOverdue
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [tasks]
+      summary: Create a task
+      description: >-
+        `title` and `dueDate` are mandatory, and `dueDate` cannot be in the past. The task
+        starts as TODO. Only a manager may assign it to another user.
+      operationId: createTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskCreateRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/TaskItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [tasks]
+      summary: Get a task
+      operationId: getTask
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [tasks]
+      summary: Update or reassign a task
+      description: >-
+        Send only the fields to change. Changing `assigneeId` requires the MANAGER role.
+        Returns 403 if the task is COMPLETED; reopen it first.
+      operationId: updateTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskUpdateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [tasks]
+      summary: Delete a task
+      description: Returns 403 if the task is COMPLETED; reopen it first.
+      operationId: deleteTask
+      responses:
+        '200':
+          description: Task deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/tasks/{id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [tasks]
+      summary: Reopen a completed task
+      description: >-
+        Manager only. Sets the status back to TODO. Returns 400 if the task is not COMPLETED.
+      operationId: reopenTask
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/reports/summary:
+    get:
+      tags: [reports]
+      summary: Count tasks by status
+      description: Covers the caller's own tasks for an employee, all tasks for a manager.
+      operationId: getSummaryReport
+      responses:
+        '200':
+          description: Task counts keyed by status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryReportResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/reports/overdue:
+    get:
+      tags: [reports]
+      summary: List overdue tasks
+      description: Covers the caller's own tasks for an employee, all tasks for a manager.
+      operationId: getOverdueReport
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+
+  responses:
+    TaskItem:
+      description: A single task
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TaskResponse'
+    TaskList:
+      description: A list of tasks, empty if none match
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TaskListResponse'
+    BadRequest:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing or invalid token, or wrong login credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: The caller is not allowed to perform this operation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Task not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    Id:
+      type: integer
+      minimum: 1
+
+    Role:
+      type: string
+      enum: [EMPLOYEE, MANAGER]
+
+    TaskStatus:
+      type: string
+      enum: [TODO, IN_PROGRESS, COMPLETED]
+
+    TaskPriority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH]
+
+    Title:
+      type: string
+      minLength: 1
+      pattern: '\S'
+
+    DueDate:
+      type: string
+      format: date
+
+    User:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+
+    Task:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - priority
+        - status
+        - dueDate
+        - assigneeId
+        - createdAt
+        - updatedAt
+        - isOverdue
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        title:
+          $ref: '#/components/schemas/Title'
+        description:
+          type: string
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        dueDate:
+          $ref: '#/components/schemas/DueDate'
+        assigneeId:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        isOverdue:
+          type: boolean
+          readOnly: true
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 1
+          writeOnly: true
+
+    TaskCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, dueDate]
+      properties:
+        title:
+          $ref: '#/components/schemas/Title'
+        description:
+          type: string
+          default: ''
+        priority:
+          allOf:
+            - $ref: '#/components/schemas/TaskPriority'
+          default: MEDIUM
+        dueDate:
+          $ref: '#/components/schemas/DueDate'
+        assigneeId:
+          description: Defaults to the caller.
+          allOf:
+            - $ref: '#/components/schemas/Id'
+
+    TaskUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title:
+          $ref: '#/components/schemas/Title'
+        description:
+          type: string
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        dueDate:
+          $ref: '#/components/schemas/DueDate'
+        assigneeId:
+          $ref: '#/components/schemas/Id'
+
+    SuccessEnvelope:
+      type: object
+      required: [success, message, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+        data:
+          type: object
+
+    ErrorEnvelope:
+      type: object
+      required: [success, message, errors]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+          example: Validation failed
+        errors:
+          type: array
+          items:
+            type: string
+
+    LoginResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [token, user]
+              properties:
+                token:
+                  type: string
+                user:
+                  $ref: '#/components/schemas/User'
+
+    TaskResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Task'
+
+    TaskListResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+
+    SummaryReportResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [TODO, IN_PROGRESS, COMPLETED]
+              properties:
+                TODO:
+                  type: integer
+                  minimum: 0
+                IN_PROGRESS:
+                  type: integer
+                  minimum: 0
+                COMPLETED:
+                  type: integer
+                  minimum: 0
